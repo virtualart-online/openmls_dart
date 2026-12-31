@@ -528,22 +528,6 @@ void main() {
           );
           await expectEveryAttemptClosed();
         });
-
-        // The first request of every build, so the first to meet a stall.
-        test('$when: the checksums are tried again, then given up', () async {
-          await serveStalling(answers[when]);
-          await expectLater(
-            build_hook.resolveExpectedChecksum(
-              base,
-              '8.0.0',
-              'crate-8.0.0-macos-arm64.tar.gz',
-              delays: [Duration.zero, Duration.zero],
-              stall: stall,
-            ),
-            failsWith('Refusing to use an unverified native library'),
-          );
-          await expectEveryAttemptClosed();
-        });
       }
 
       test('wait a minute for each answer and each piece of the file', () {
@@ -616,36 +600,18 @@ void main() {
       const hash =
           '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
-      Future<String> resolve() => build_hook.resolveExpectedChecksum(
-        base,
-        '8.0.0',
-        'crate-8.0.0-macos-arm64.tar.gz',
-        delays: noPauses,
-      );
-
-      test('is the one the file gives the archive', () async {
-        await serve([200], '$hash  crate-8.0.0-macos-arm64.tar.gz\n');
-        expect(await resolve(), equals(hash));
-      });
-
-      test('refuses an archive the file has no entry for', () async {
-        await serve([200], '$hash  crate-8.0.0-linux-x64.tar.gz\n');
-        await expectLater(resolve(), failsWith('has no entry'));
-      });
-
-      test('refuses a page that is not a checksums file', () async {
-        await serve([200], '<html><body>Sign in to continue</body></html>');
-        await expectLater(resolve(), failsWith('not a checksums file'));
-        expect(requests, equals(1));
-      });
-
-      test('refuses to go on when the file cannot be had', () async {
-        await serve([503]);
-        await expectLater(
-          resolve(),
-          failsWith('Refusing to use an unverified native library'),
+      test('is the one the committed file gives the archive', () {
+        expect(
+          build_hook.pinnedChecksum('$hash  a.tar.gz\n', 'a.tar.gz'),
+          equals(hash),
         );
-        expect(requests, equals(6));
+      });
+
+      test('refuses an archive the committed file has no entry for', () {
+        expect(
+          () => build_hook.pinnedChecksum('$hash  a.tar.gz\n', 'b.tar.gz'),
+          throwsA(isA<build_hook.HookException>()),
+        );
       });
     });
   });

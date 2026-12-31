@@ -93,17 +93,13 @@ WASM_MAGIC = b"\x00asm"
 #   flavour  'glibc' | 'bionic' for ELF, an LC_BUILD_VERSION platform for Mach-O
 EXPECTED = {
     "linux-x86_64":         {"lib": "so",    "arch": EM_X86_64,   "flavour": "glibc"},
-    "linux-arm64":          {"lib": "so",    "arch": EM_AARCH64,  "flavour": "glibc"},
     "android-arm64-v8a":    {"lib": "so",    "arch": EM_AARCH64,  "flavour": "bionic"},
     "android-armeabi-v7a":  {"lib": "so",    "arch": EM_ARM,      "flavour": "bionic"},
     "android-x86_64":       {"lib": "so",    "arch": EM_X86_64,   "flavour": "bionic"},
     "macos-arm64":          {"lib": "dylib", "arch": CPU_ARM64,   "flavour": PLATFORM_MACOS},
-    "macos-x86_64":         {"lib": "dylib", "arch": CPU_X86_64,  "flavour": PLATFORM_MACOS},
     "ios-device-arm64":     {"lib": "dylib", "arch": CPU_ARM64,   "flavour": PLATFORM_IOS},
     "ios-simulator-arm64":  {"lib": "dylib", "arch": CPU_ARM64,   "flavour": PLATFORM_IOS_SIMULATOR},
     "ios-simulator-x86_64": {"lib": "dylib", "arch": CPU_X86_64,  "flavour": PLATFORM_IOS_SIMULATOR},
-    "windows-x86_64":       {"lib": "dll",   "arch": 0x8664,      "flavour": None},
-    "wasm32":               {"lib": "wasm",  "arch": None,        "flavour": None},
 }
 
 

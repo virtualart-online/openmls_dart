@@ -6,7 +6,7 @@
 /// The hook downloads pre-built native libraries from GitHub Releases
 /// based on the target platform and architecture.
 ///
-/// Every download is checked against the SHA256 the release publishes, and
+/// Every download is checked against the SHA256 in `hook/checksums.sha256`, and
 /// there is no way to skip the check. Nothing could reach the hook to switch it
 /// off in any case: Dart's and Flutter's hook runners give a hook only a fixed
 /// list of environment variables (`HOME`, `PATH`, `TMPDIR` and a few more).
@@ -58,7 +58,13 @@ const _packageName = 'openmls';
 const _assetId = 'openmls';
 
 /// GitHub repository for downloading releases.
-const _githubRepo = 'djx-y-z/openmls_dart';
+const _githubRepo = 'virtualart-online/openmls_dart';
+
+/// The release of [_githubRepo] with the libraries built from this source.
+const _releaseTag = 'build-1';
+
+/// SHA256 of every archive of [_releaseTag]
+const _checksumsFile = 'hook/checksums.sha256';
 
 /// Rust crate name (used for library filenames and release tags).
 const _crateName = 'openmls_frb';
@@ -269,7 +275,9 @@ void main(List<String> args) async {
       targetArchitecture: targetArch,
       iosSdk: iosSdk,
     );
-    final cacheDir = input.outputDirectoryShared.resolve('$archSubdir/');
+    final cacheDir = input.outputDirectoryShared.resolve(
+      '$_releaseTag/$archSubdir/',
+    );
     final libFile = File.fromUri(cacheDir.resolve(assetInfo.fileName));
 
     // Download unless the cache entry is COMPLETE. Existence alone is not
@@ -278,16 +286,9 @@ void main(List<String> args) async {
     // written only after a fully verified extraction, so a missing marker
     // re-provisions and heals the entry.
     if (!_isCacheComplete(cacheDir) || !libFile.existsSync()) {
-      final baseUrl =
-          'https://github.com/$_githubRepo/releases/download/$_crateName-$version';
-
-      // SECURITY: resolve the expected SHA256 before fetching the binary.
-      // Fail-closed — if a trusted checksum cannot be obtained the build
-      // aborts, so a failed or interfered checksum fetch cannot downgrade to
-      // running an unverified native library.
-      final expectedChecksum = await resolveExpectedChecksum(
-        baseUrl,
-        version,
+      // SECURITY: without a committed checksum nothing is downloaded.
+      final expectedChecksum = pinnedChecksum(
+        await File.fromUri(packageRoot.resolve(_checksumsFile)).readAsString(),
         assetInfo.archiveFileName,
       );
 
@@ -318,8 +319,10 @@ void main(List<String> args) async {
       ),
     );
 
-    // Add dependency on Cargo.toml for cache invalidation
-    output.dependencies.add(packageRoot.resolve('rust/Cargo.toml'));
+    // Add dependencies for cache invalidation
+    output.dependencies
+      ..add(packageRoot.resolve('rust/Cargo.toml'))
+      ..add(packageRoot.resolve(_checksumsFile));
   });
 }
 
@@ -462,7 +465,7 @@ _AssetInfo _resolveAssetInfo({
   required String version,
 }) {
   final baseUrl =
-      'https://github.com/$_githubRepo/releases/download/$_crateName-$version';
+      'https://github.com/$_githubRepo/releases/download/$_releaseTag';
 
   final fileName = _getLibraryFileName(targetOS);
   final platformArch = _getPlatformArchName(targetOS, targetArch, iosSdk);
@@ -783,118 +786,19 @@ Future<void> _extractTarGz(File archive, Directory outDir) async {
   }
 }
 
-/// Resolves the expected SHA256 for [archiveFileName] from the release's
-/// checksums file.
+/// The SHA256 that [archiveFileName] must have, from the committed [content] of
+/// [_checksumsFile]. An exchanged release is refused that way.
 ///
-/// Fail-closed: throws a [HookException] if the checksums file cannot be
-/// downloaded or has no entry for the archive, so an unverified binary is never
-/// used. There is no override. The hook downloads only the release of its own
-/// crate version, and every such release publishes the file.
-///
-/// Public for its tests, which pass no [delays] and a short [stall].
-Future<String> resolveExpectedChecksum(
-  String baseUrl,
-  String version,
-  String archiveFileName, {
-  List<Duration> delays = downloadRetryDelays,
-  Duration stall = downloadStallTimeout,
-}) async {
-  Map<String, String> checksums;
-  try {
-    checksums = await _downloadChecksums(baseUrl, version, delays, stall);
-  } catch (e) {
-    throw HookException(
-      'Refusing to use an unverified native library: could not download the '
-      'SHA256 checksums file for $_crateName-$version.\n'
-      'Cause: $e\n'
-      'The hook checks every library it downloads, and the check cannot be '
-      'skipped.',
-    );
-  }
-
-  final expected = checksums[archiveFileName];
+/// Public for its tests.
+String pinnedChecksum(String content, String archiveFileName) {
+  final expected = _parseChecksums(content)[archiveFileName];
   if (expected == null) {
     throw HookException(
-      'Refusing to use an unverified native library: the checksums file for '
-      '$_crateName-$version has no entry for $archiveFileName.\n'
-      'Available entries: ${checksums.keys.join(', ')}\n'
-      'That release is incomplete. Please report it at '
-      'https://github.com/$_githubRepo/issues.',
+      'Refusing to use an unverified native library: $_checksumsFile has no '
+      'entry for $archiveFileName.',
     );
   }
   return expected;
-}
-
-/// Downloads and verifies checksums file from GitHub Release.
-///
-/// Returns a map of filename -> expected SHA256 hash.
-Future<Map<String, String>> _downloadChecksums(
-  String baseUrl,
-  String version,
-  List<Duration> delays,
-  Duration stall,
-) async {
-  final checksumsUrl = '$baseUrl/$_crateName-$version-checksums.sha256';
-  final client = HttpClient()..connectionTimeout = _connectionTimeout;
-  Object? lastError;
-  final attempts = delays.length + 1;
-
-  try {
-    for (var attempt = 1; attempt <= attempts; attempt++) {
-      try {
-        final request = await client.getUrl(Uri.parse(checksumsUrl));
-        final response = await request.close().timeout(stall);
-
-        if (response.statusCode == 200) {
-          final content = await response
-              .timeout(stall)
-              .transform(systemEncoding.decoder)
-              .join();
-          final checksums = _parseChecksums(content);
-          if (checksums.isEmpty) {
-            // A page from something between this machine and GitHub, such as
-            // a proxy's or a captive portal's, rather than a checksums file.
-            throw HookException(
-              'What $checksumsUrl returned is not a checksums file: no line '
-              'of it names a file. Something between this machine and GitHub '
-              'may have answered in its place.',
-            );
-          }
-          return checksums;
-        }
-
-        await _discard(response, stall);
-        // 5xx/429 are transient — fall through to retry. Other codes (404, 4xx)
-        // are permanent, so fail fast without burning retries.
-        if (response.statusCode < 500 && response.statusCode != 429) {
-          throw HookException(
-            'Failed to download checksums from $checksumsUrl: '
-            'HTTP ${response.statusCode}',
-          );
-        }
-        lastError = 'HTTP ${response.statusCode}';
-      } on HookException {
-        rethrow;
-      } catch (e) {
-        if (isCertificateFailure(e)) {
-          throw HookException(_certificateAdvice(checksumsUrl, e));
-        }
-        lastError = e;
-      }
-
-      if (attempt < attempts) {
-        await Future<void>.delayed(delays[attempt - 1]);
-      }
-    }
-  } finally {
-    // `force`, for the reason [downloadWithRetry] gives.
-    client.close(force: true);
-  }
-
-  throw HookException(
-    'Failed to download checksums from $checksumsUrl after '
-    '${_retriesSpent(delays)}. Last error: $lastError\n$_networkAdvice',
-  );
 }
 
 /// Parses SHA256 checksums file content.

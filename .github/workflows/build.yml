@@ -1,0 +1,105 @@
+# Builds the native libraries that hook/build.dart downloads, from this source
+# only. Runs for a tag `build-<n>`; FORK.md has the steps of an update.
+name: Build native libraries
+
+on:
+  push:
+    tags: ['build-*']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: '1.100.1'
+  NDK_VERSION: '28.2.13676358'
+  CARGO_NDK_VERSION: '4.1.2'
+  # The oldest systems the libraries support, as in the upstream builds
+  MACOSX_DEPLOYMENT_TARGET: '10.15'
+  IPHONEOS_DEPLOYMENT_TARGET: '13.0'
+  ANDROID_API: '24'
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # The oldest image that is offered: the library needs at least the
+          # glibc of the machine it was linked on.
+          - { name: linux-x86_64, target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, file: libopenmls_frb.so }
+          - { name: android-arm64-v8a, target: aarch64-linux-android, runner: ubuntu-24.04, file: libopenmls_frb.so }
+          - { name: android-armeabi-v7a, target: armv7-linux-androideabi, runner: ubuntu-24.04, file: libopenmls_frb.so }
+          - { name: android-x86_64, target: x86_64-linux-android, runner: ubuntu-24.04, file: libopenmls_frb.so }
+          - { name: macos-arm64, target: aarch64-apple-darwin, runner: macos-26, file: libopenmls_frb.dylib }
+          - { name: ios-device-arm64, target: aarch64-apple-ios, runner: macos-26, file: libopenmls_frb.dylib }
+          - { name: ios-simulator-arm64, target: aarch64-apple-ios-sim, runner: macos-26, file: libopenmls_frb.dylib }
+          - { name: ios-simulator-x86_64, target: x86_64-apple-ios, runner: macos-26, file: libopenmls_frb.dylib }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target ${{ matrix.target }}
+          rustup default "$RUST_VERSION"
+
+      - name: Install Android tools
+        if: startsWith(matrix.name, 'android-')
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          test -f "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties"
+          cargo install cargo-ndk --locked --version "$CARGO_NDK_VERSION"
+
+      - name: Build for Android
+        if: startsWith(matrix.name, 'android-')
+        working-directory: rust
+        run: |
+          cargo ndk -t ${{ matrix.target }} --platform "$ANDROID_API" build --release --locked
+          python3 ../scripts/verify_android_alignment.py target/${{ matrix.target }}/release/${{ matrix.file }}
+
+      - name: Build
+        if: ${{ !startsWith(matrix.name, 'android-') }}
+        working-directory: rust
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Load the library
+        if: matrix.name == 'linux-x86_64' || matrix.name == 'macos-arm64'
+        run: python3 scripts/verify_library_loads.py rust/target/${{ matrix.target }}/release/${{ matrix.file }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openmls-${{ matrix.name }}
+          path: rust/target/${{ matrix.target }}/release/${{ matrix.file }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+
+      - name: Pack
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
+          mkdir release
+          for dir in artifacts/openmls-*; do
+            cp LICENSE THIRD_PARTY_NOTICES.txt "$dir"
+            tar -czf "release/openmls_frb-$version-${dir#artifacts/openmls-}.tar.gz" -C "$dir" .
+          done
+          python3 scripts/verify_release_artifacts.py --crate-name openmls_frb release
+          cd release && sha256sum -- *.tar.gz > checksums.sha256 && cat checksums.sha256
+
+      # Fails if the release exists: published libraries are never replaced.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "$GITHUB_REF_NAME" --notes "Native libraries, built from commit $GITHUB_SHA"
