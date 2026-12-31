@@ -1,1 +1,8 @@
-# Filled in after the build of the release, see FORK.md
+0b34363f366493bce2b9d684b8aa2227934ed86f11029fd6de9429f412a911a9  openmls_frb-3.0.0-android-arm64-v8a.tar.gz
+344ee7af08f376c079cabd80316cb31ffd0abf64ab3658add0e1b8d012d888a9  openmls_frb-3.0.0-android-armeabi-v7a.tar.gz
+e2ee5cf9538dad6941e148e3f08625ccb0525a09c28f60c300802bbbeb605631  openmls_frb-3.0.0-android-x86_64.tar.gz
+f95b3b38086075b27147d5dbf9f742a278a1b171fd4f857748a8bf95957f20f3  openmls_frb-3.0.0-ios-device-arm64.tar.gz
+c912a43b04f41a0603ca6ba6623e21bda4de01629916faa1c0729a41d892420b  openmls_frb-3.0.0-ios-simulator-arm64.tar.gz
+61cb5cc7cd016eaeeddeb9aaaeebff34c8bc9cbd90ed3739b7d96f91f6e06c2d  openmls_frb-3.0.0-ios-simulator-x86_64.tar.gz
+01981cbbe1daaba9f798ccfcf9f85aa36c6e902c0eb802979ebcd54b89562374  openmls_frb-3.0.0-linux-x86_64.tar.gz
+b4a78ad2e9ace3fc585b26a4372072ebd141d81298435e3c78ba25be73d468e7  openmls_frb-3.0.0-macos-arm64.tar.gz
